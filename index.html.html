@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Animated ASCII Portrait: Intro</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;500&display=swap" rel="stylesheet" />
+<style>
+  :root { --night: #070a18; --indigo: #16204a; --petal: #f7f3ee; --gold: #e8b04a; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; overflow: hidden; background: var(--night); color: var(--petal); }
+  body {
+    background: radial-gradient(120% 90% at 80% 0%, #1d2a5e 0%, var(--indigo) 30%, var(--night) 75%);
+    font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  }
+  #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  main {
+    position: fixed; inset: 0 0 32vh 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 0 24px; gap: 20px;
+  }
+  h1 {
+    font-weight: 500; font-size: clamp(26px, 5.2vw, 58px); line-height: 1.15; letter-spacing: 0.02em;
+    white-space: pre-line; text-shadow: 0 0 28px rgba(247, 243, 238, 0.35);
+  }
+  p.lede { max-width: 52ch; font-weight: 300; font-size: clamp(13px, 1.6vw, 16px); line-height: 1.7; color: #cfd3e6; }
+  a.enter {
+    margin-top: 8px; padding: 12px 30px; border: 1px solid var(--petal); border-radius: 999px;
+    color: var(--petal); text-decoration: none; font-size: 14px; letter-spacing: 0.05em;
+    background: rgba(7, 10, 24, 0.55);
+    transition: background 0.25s, color 0.25s, box-shadow 0.25s;
+  }
+  a.enter:hover, a.enter:focus-visible { background: var(--petal); color: var(--night); box-shadow: 0 0 34px rgba(247, 243, 238, 0.45); }
+  a.enter:focus-visible { outline: 2px solid var(--gold); outline-offset: 4px; }
+</style>
+</head>
+<body>
+<canvas id="scene" aria-hidden="true"></canvas>
+
+<main>
+  <h1 id="title"></h1>
+  <p class="lede">.</p>
+  <a class="enter" href="index.html"></a>
+</main>
+
+<script>
+(function () {
+  var still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var cv = document.getElementById('scene'), g = cv.getContext('2d');
+  var w, h, dpr, cw, ch, cols, rows, stars = [], meteors = [], t0 = performance.now(), nextBurst = 4, last = 0;
+  var RAMP = ':-=+*%8@';
+
+  /* ---- flowers: [type, x fraction, stem lean, height fraction, size, tilt, petal colour, lip colour] ---- */
+  var FL = [
+    ['orchid', 0.10, -0.04, 0.27, 1.20, -8, '#ff3350', '#f7f3ee'],
+    ['lily',   0.26, -0.02, 0.19, 1.10,  6],
+    ['orchid', 0.41, -0.04, 0.31, 1.40, -4, '#f7f3ee', '#ff3350'],
+    ['lily',   0.57, -0.04, 0.20, 1.25, -6],
+    ['orchid', 0.72, -0.04, 0.29, 1.30,  7, '#ff3350', '#f7f3ee'],
+    ['orchid', 0.85, -0.03, 0.19, 1.10, -6, '#f7f3ee', '#ff6a82'],
+    ['lily',   0.95, -0.02, 0.25, 1.00,  8]
+  ];
+  var LILY = '#f6dedb', STREAK = '#e0607a', GOLD = '#e8b04a', GREEN = '#3f9068', DGREEN = '#2b6b4c';
+
+  function resize() {
+    dpr = Math.min(devicePixelRatio || 1, 2);
+    w = innerWidth; h = innerHeight;
+    cv.width = w * dpr; cv.height = h * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ch = w < 700 ? 11 : 13;
+    g.font = '500 ' + (ch * 0.95) + 'px "JetBrains Mono", ui-monospace, Menlo, monospace';
+    cw = g.measureText('M').width || ch * 0.6;
+    cols = Math.ceil(w / cw); rows = Math.ceil(h / ch);
+    stars = [];
+    for (var i = 0, n = Math.round(cols * rows / 38); i < n; i++)
+      stars.push({ c: Math.floor(Math.random() * cols), r: Math.floor(Math.random() * rows * 0.82),
+        ch: '.:+*'[Math.floor(Math.random() * 4)], p: Math.random() * 6.28, s: 0.5 + Math.random() * 1.5 });
+  }
+
+  function ell(x, y, cx, cy, rx, ry, deg) {
+    var a = x - cx, b = y - cy, r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+    return Math.hypot((a * c + b * s) / rx, (-a * s + b * c) / ry);
+  }
+  function shade(d) { var v = Math.max(0, 1 - d); return RAMP[Math.min(7, Math.floor(v * 9))]; }
+
+  /* One cell of an orchid, in flower units (≈ pixels at size 1). Returns [char, colour] or null. */
+  function orchid(x, y, f) {
+    var p = f[6], l = f[7], d, out = null;
+    if ((d = ell(x, y, -13, 24, 10, 22, 24)) < 1) out = [shade(d), p];
+    if ((d = ell(x, y, 13, 24, 10, 22, -24)) < 1) out = [shade(d), p];
+    if ((d = ell(x, y, 0, -26, 13, 23, 0)) < 1) out = [shade(d), p];
+    if ((d = ell(x, y, -27, -4, 27, 20, -12)) < 1) out = [shade(d), p];
+    if ((d = ell(x, y, 27, -4, 27, 20, 12)) < 1) out = [shade(d), p];
+    if ((d = ell(x, y, 0, 18, 9, 16, 0)) < 1) out = [shade(d), l];
+    if ((d = ell(x, y, 0, -2, 6, 6, 0)) < 1) out = ['@', GOLD];
+    return out;
+  }
+  var STAM = [[-18, -26], [-6, -32], [6, -32], [18, -26], [24, -14], [-24, -14]];
+  function lily(x, y) {
+    var out = null, i, a, c, s, px, py, d;
+    for (i = 0; i < 6; i++) {
+      a = i * Math.PI / 3; c = Math.cos(a); s = Math.sin(a);
+      px = x * c + y * s; py = -x * s + y * c;            /* into the petal's own frame (petal points up) */
+      d = ell(px, py, 0, -29, 12, 29, 0);
+      if (d < 1) out = Math.abs(px) < 1.8 && py < -7 && py > -44 ? ['|', STREAK] : [shade(d), LILY];
+    }
+    for (i = 0; i < 6; i++) if (Math.hypot(x - STAM[i][0], y - STAM[i][1]) < 3.6) out = ['@', GOLD];
+    if (Math.hypot(x, y) < 5) out = ['8', '#9bc47a'];
+    return out;
+  }
+
+  function bez(p, t) {
+    var u = 1 - t;
+    return [u*u*u*p[0][0] + 3*u*u*t*p[1][0] + 3*u*t*t*p[2][0] + t*t*t*p[3][0],
+            u*u*u*p[0][1] + 3*u*u*t*p[1][1] + 3*u*t*t*p[2][1] + t*t*t*p[3][1]];
+  }
+
+  function drawFlowers(t, buf, col) {
+    var u = Math.max(0.55, Math.min(1.1, w / 1300)) * 1.3;
+    var skip = w < 700;
+    FL.forEach(function (f, i) {
+      if (skip && i % 2) return;
+      var sw = still ? 0 : Math.sin(t * 0.9 + i * 1.3) * 0.035;
+      var bx = (f[1] + f[2]) * w, fx = f[1] * w, fy = h - f[3] * h, sc = f[4] * u;
+      var P = [[bx, h + 6], [bx, h - (h - fy) * 0.5], [fx + (fx > bx ? -30 : 30) * u * 0.5, h - (h - fy) * 0.78], [fx, fy + 8 * sc]];
+      var cs = Math.cos(sw), sn = Math.sin(sw);
+      function rot(q) { var dx = q[0] - bx, dy = q[1] - h; return [bx + dx * cs - dy * sn, h + dx * sn + dy * cs]; }
+      function put(px, py, c, k) {
+        var cc = Math.floor(px / cw), rr = Math.floor(py / ch);
+        if (cc < 0 || rr < 0 || cc >= cols || rr >= rows) return;
+        buf[rr * cols + cc] = c; col[rr * cols + cc] = k;
+      }
+      /* leaves, then stem */
+      for (var k = 0; k < 2; k++) {
+        var sg = k ? 1 : -1, cx0 = bx + sg * 30 * u * 0.9, cy0 = h - 22 * u;
+        for (var yy = cy0 - 40 * u; yy < cy0 + 40 * u; yy += ch * 0.5)
+          for (var xx = cx0 - 50 * u; xx < cx0 + 50 * u; xx += cw * 0.5)
+            if (ell(xx, yy, cx0, cy0, 46 * u, 9 * u, sg * -58) < 1) put(xx, yy, ';', k ? GREEN : DGREEN);
+      }
+      var prev = rot(bez(P, 0));
+      for (var s2 = 1; s2 <= 70; s2++) {
+        var q = rot(bez(P, s2 / 70)), dx = q[0] - prev[0], dy = q[1] - prev[1];
+        put(q[0], q[1], Math.abs(dx) < 0.4 * Math.abs(dy) ? '|' : dx > 0 ? '/' : '\\', GREEN);
+        prev = q;
+      }
+      /* the flower head */
+      var c0 = rot(P[3]), tilt = (f[5] * Math.PI / 180) + sw * 1.5, ct = Math.cos(tilt), st = Math.sin(tilt), R = 66 * sc;
+      for (var py = c0[1] - R; py < c0[1] + R; py += ch)
+        for (var px = c0[0] - R; px < c0[0] + R; px += cw) {
+          var X = (px + cw / 2 - c0[0]), Y = (py + ch / 2 - c0[1]);
+          var lx = (X * ct + Y * st) / sc, ly = (-X * st + Y * ct) / sc;
+          var o = f[0] === 'orchid' ? orchid(lx, ly, f) : lily(lx, ly);
+          if (o) put(px + cw / 2, py + ch / 2, o[0], o[1]);
+        }
+    });
+  }
+
+  function spawn() {
+    var a = (28 + Math.random() * 14) * Math.PI / 180, sp = 520 + Math.random() * 520;
+    meteors.push({ x: w * (0.25 + Math.random() * 0.95), y: -20 - Math.random() * h * 0.3,
+      vx: -Math.cos(a) * sp, vy: Math.sin(a) * sp, len: 90 + Math.random() * 150, life: 0, max: 1.3 + Math.random() * 0.9, warm: Math.random() < 0.25 });
+  }
+
+  function frame(now) {
+    var t = (now - t0) / 1000, dt = Math.min(0.05, (now - (last || now)) / 1000); last = now;
+    g.clearRect(0, 0, w, h);
+    g.textBaseline = 'middle'; g.textAlign = 'center';
+    g.font = '500 ' + (ch * 0.95) + 'px "JetBrains Mono", ui-monospace, Menlo, monospace';
+
+    /* stars */
+    stars.forEach(function (s) {
+      var a = still ? 0.7 : 0.3 + 0.6 * (0.5 + 0.5 * Math.sin(t * s.s + s.p));
+      g.fillStyle = 'rgba(255,250,240,' + a.toFixed(2) + ')';
+      g.fillText(s.ch, (s.c + 0.5) * cw, (s.r + 0.5) * ch);
+    });
+
+    /* meteor shower */
+    if (!still) {
+      if (Math.random() < dt * 1.5) spawn();
+      if (t > nextBurst) { for (var j = 0, k = 5 + Math.floor(Math.random() * 6); j < k; j++) setTimeout(spawn, j * 150 + Math.random() * 120); nextBurst = t + 6 + Math.random() * 5; }
+      for (var m = meteors.length - 1; m >= 0; m--) {
+        var p = meteors[m]; p.life += dt; p.x += p.vx * dt; p.y += p.vy * dt;
+        var f = p.life / p.max;
+        if (f >= 1 || p.y > h + 40 || p.x < -p.len) { meteors.splice(m, 1); continue; }
+        var fade = Math.sin(Math.PI * Math.min(1, f * 1.15)), sp = Math.hypot(p.vx, p.vy), n = Math.floor(p.len / 9);
+        var rgb = p.warm ? '255,214,160' : '225,236,255';
+        for (var i = 0; i < n; i++) {
+          var x = p.x - p.vx / sp * i * 9, y = p.y - p.vy / sp * i * 9;
+          var c = i === 0 ? '@' : i === 1 ? '8' : i === 2 ? '*' : i === 3 ? '+' : i > n - 3 ? '.' : '/';
+          g.fillStyle = 'rgba(' + rgb + ',' + (fade * Math.pow(1 - i / n, 1.3)).toFixed(2) + ')';
+          g.fillText(c, Math.floor(x / cw) * cw + cw / 2, Math.floor(y / ch) * ch + ch / 2);
+        }
+      }
+    }
+
+    /* flowers */
+    var buf = new Array(cols * rows), col = new Array(cols * rows);
+    drawFlowers(t, buf, col);
+    for (var q = 0; q < buf.length; q++) if (buf[q]) {
+      g.fillStyle = col[q];
+      g.fillText(buf[q], (q % cols + 0.5) * cw, (Math.floor(q / cols) + 0.5) * ch);
+    }
+    if (!still) requestAnimationFrame(frame);
+  }
+
+  /* headline decodes from random characters, like the portrait reveal */
+  function decode(el) {
+    var text = el.textContent, glyphs = '.:-=+*%8@0', t1 = performance.now(), dur = 1800;
+    (function step(now) {
+      var k = Math.min(1, (now - t1) / dur), s = '';
+      for (var i = 0; i < text.length; i++)
+        s += text[i] === ' ' || text[i] === '\n' || i < text.length * k * 1.15 - 3 ? text[i] : glyphs[Math.floor(Math.random() * glyphs.length)];
+      el.textContent = s;
+      if (k < 1) requestAnimationFrame(step); else el.textContent = text;
+    })(t1);
+  }
+
+  addEventListener('resize', function () { resize(); if (still) frame(performance.now()); });
+  resize();
+  if (!still) decode(document.getElementById('title'));
+  (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(function () {
+    resize(); requestAnimationFrame(frame);
+  });
+})();
+</script>
+</body>
+</html>
